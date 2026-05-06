@@ -1,0 +1,33 @@
+# step_hardware — Raspberry Pi 5 Dependencies
+# ==============================================
+# Install with:  pip install -r requirements.txt
+#
+# NOTE: Some packages are Pi-only. On laptop, uncomment only what you need.
+
+# ── Core ─────────────────────────────────────────
+ultralytics>=8.0.0         # YOLOv8 object detection
+opencv-python>=4.5.0       # Video capture, image processing, display
+numpy>=1.21.0              # Numerical operations
+pyttsx3>=2.90              # Offline text-to-speech
+
+# ── Duplex Voice Interaction ─────────────────────
+requests>=2.31.0           # HTTP client (Tier 2 llama.cpp + Tier 3 Claude)
+anthropic>=0.25.0          # Claude API client (Tier 3)
+
+# ── Audio / STT (duplex voice) ───────────────────
+# pyaudio>=0.2.14          # Microphone recording (requires portaudio: sudo apt install portaudio19-dev)
+# vosk>=0.3.45             # Speech gate (fast, offline)
+# faster-whisper>=1.0.0    # Whisper STT (preferred — faster, lower RAM)
+# openai-whisper>=20230918 # Whisper STT (alternative if faster-whisper fails)
+
+# ── Raspberry Pi 5 Only ─────────────────────────
+# Uncomment these on the Raspberry Pi:
+# picamera2                # RPi 5 CSI camera (libcamera stack)
+# rpi-lgpio                # GPIO pin control for HC-SR04 + push-to-talk button (Pi 5 compatible replacement for RPi.GPIO)
+# gpiozero                 # Higher-level GPIO interface (optional)
+
+# ── Optional ─────────────────────────────────────
+# psutil                   # RAM detection for Tier 2 auto-enable
+# torch                    # PyTorch (for MiDaS depth — heavy, not recommended on Pi)
+# torchvision              # Vision transforms
+# timm                     # Pretrained vision models

@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+env/
+venv/
+ENV/
+
+# Logs
+*.log
+step_hardware.log
+
+# Large Binaries and Models
+models/
+llama.cpp/
+*.pt
+*.onnx
+*.bin
+*.gguf
+*.h5
+*.tflite
+*.pb
+
+# OS generated files
+.DS_Store
+Thumbs.db
+
+# ROS 2 (If you move this git root later)
+build/
+install/
+log/
