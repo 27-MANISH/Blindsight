@@ -1,343 +1,369 @@
-# Step Hardware — Raspberry Pi 5 Assistive Vision System
+<div align="center">
 
-Real-time obstacle detection and voice announcement system for visually
-impaired navigation, designed for **Raspberry Pi 5** deployment.
+# 🦯 Blindsight
 
-Consolidates all functionalities from steps 1–6 into a single, unified,
-production-ready module.
+### An AI-Powered Autonomous Navigation Harness for the Visually Impaired
 
----
+[![ROS2](https://img.shields.io/badge/ROS2-Jazzy-blue?logo=ros)](https://docs.ros.org/en/jazzy/)
+[![Python](https://img.shields.io/badge/Python-3.10+-green?logo=python)](https://www.python.org/)
+[![Platform](https://img.shields.io/badge/Platform-Raspberry%20Pi%205-red?logo=raspberrypi)](https://www.raspberrypi.com/)
+[![License](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
+[![Phases](https://img.shields.io/badge/Phases-10%2F10-brightgreen)]()
 
-## Features
+> Blindsight is a wearable, intelligent navigation assistant that gives visually impaired users real-time environmental awareness, voice interaction, and autonomous path guidance — all running on a Raspberry Pi 5.
 
-- **Dual YOLO Detection** — Runs YOLOv8n (80 COCO classes) and a custom-trained
-  model (speed_bump, pothole, stairs) with alternating inference for performance
-- **Distance Estimation** — HC-SR04 ultrasonic sensor on Pi, monocular depth
-  heuristic fallback on laptop
-- **Direction Detection** — Determines obstacle position (left / front / right)
-- **Voice Announcements** — Non-blocking text-to-speech with rate-limiting
-  and hazard priority sorting
-- **Duplex Voice Interaction** — Push-to-talk button with 3-tier query system:
-  Tier 1 (instant regex), Tier 2 (Gemma3 1B local LLM), Tier 3 (Claude API)
-- **Pi Camera Support** — Native `picamera2` (libcamera) with USB webcam fallback
-- **Headless Mode** — Runs without display on Pi without monitor
+</div>
 
 ---
 
-## Architecture
+## 📋 Table of Contents
+
+- [Overview](#-overview)
+- [Hardware Requirements](#-hardware-requirements)
+- [System Architecture](#-system-architecture)
+- [Implementation Phases](#-implementation-phases)
+- [Project Structure](#-project-structure)
+- [Quick Start](#-quick-start)
+- [Key Topics & Interfaces](#-key-ros-2-topics--interfaces)
+- [Phase Validators](#-phase-validators)
+
+---
+
+## 🔭 Overview
+
+Blindsight fuses **computer vision**, **LiDAR-based mapping**, **voice interaction**, and **autonomous navigation** into a single cohesive system. The user wears a harness containing the Raspberry Pi 5, camera, LiDAR, and ultrasonic sensor. The system:
+
+- Detects hazards (stairs, potholes, people) in real-time using **YOLOv8**
+- Maps the environment using **SLAM** and navigates using **Nav2**
+- Answers spoken questions using a local **Llama.cpp LLM**
+- Provides **turn-by-turn audio guidance** through any mapped indoor space
+- Intelligently **throttles CPU usage** to maintain peak performance
+
+---
+
+## 🔧 Hardware Requirements
+
+| Component | Model | Purpose |
+|---|---|---|
+| **Compute** | Raspberry Pi 5 (8GB) | Central processing unit |
+| **Camera** | Pi Camera V2 (IMX219) | Object & hazard detection |
+| **LiDAR** | RPLidar A1 | 360° obstacle scanning & SLAM |
+| **Ultrasonic** | HC-SR04 | Precise distance to detected hazards |
+| **Microphone** | USB Microphone | Voice command input |
+| **Speaker** | 3.5mm or USB Speaker | Audio guidance & TTS output |
+| **Button** | Tactile Switch (GPIO 17) | Push-to-talk trigger |
+
+---
+
+## 🏗️ System Architecture
 
 ```
-┌──────────┐    ┌────────────┐    ┌─────────────────┐    ┌───────────┐
-│  Camera  │───▶│  Dual YOLO │───▶│ Distance Sensor │───▶│ Direction │
-│(picam/USB│    │  Detector  │    │ (HC-SR04/mono)  │    │ Detection │
-└──────────┘    └────────────┘    └─────────────────┘    └─────┬─────┘
-                                                               │
-                ┌────────────┐    ┌─────────────────┐          │
-                │  Speaker   │◀───│   Announcement  │◀─────────┘
-                │  (TTS)     │    │   Builder        │
-                └────────────┘    └─────────────────┘
+┌─────────────────────────────────────────────────────────────────┐
+│                        Blindsight Stack                          │
+│                                                                   │
+│  ┌───────────┐    ┌───────────┐    ┌─────────────────────────┐  │
+│  │ Camera    │    │  LiDAR    │    │   Microphone / Speaker  │  │
+│  │ (IMX219)  │    │ (RPLidar) │    │   (Vosk → LLM → TTS)   │  │
+│  └─────┬─────┘    └─────┬─────┘    └────────────┬────────────┘  │
+│        │                │                        │               │
+│  ┌─────▼─────┐    ┌─────▼─────┐    ┌────────────▼────────────┐  │
+│  │ YOLO Node │    │ SLAM /    │    │     Dialog Node         │  │
+│  │ (Phase 3) │    │ AMCL      │    │     (Phase 3)           │  │
+│  └─────┬─────┘    │ (Ph 5-6)  │    └────────────┬────────────┘  │
+│        │          └─────┬─────┘                 │               │
+│  ┌─────▼─────┐          │          ┌────────────▼────────────┐  │
+│  │ Hazard    │    ┌─────▼─────┐    │  System Monitor Node   │  │
+│  │ Costmap   │    │  Nav2     │    │  (Phase 10)            │  │
+│  │ (Phase 9) │───►│ (Phase 7) │    │  CPU/RAM/Temp watchdog │  │
+│  └───────────┘    └─────┬─────┘    └────────────────────────┘  │
+│                         │                                        │
+│                   ┌─────▼─────┐                                  │
+│                   │ Guidance  │                                   │
+│                   │ Node      │                                   │
+│                   │ (Phase 8) │                                   │
+│                   └───────────┘                                  │
+└─────────────────────────────────────────────────────────────────┘
 ```
 
 ---
 
-## File Structure
+## 🚀 Implementation Phases
+
+### ✅ Phase 0: Step Hardware (Python Prototype)
+The original standalone Python scripts that formed the proof-of-concept for the hardware layer. These run directly on the Pi without ROS 2.
+
+- `main.py` — Entry point, boots all hardware modules
+- `camera.py` — Raw picamera2 frame capture
+- `detector.py` — YOLOv8 NCNN object detection
+- `distance_sensor.py` — HC-SR04 ultrasonic ranging via GPIO
+- `speaker.py` — pyttsx3 TTS audio output engine
+- `dialog_manager.py` — Vosk STT → Llama.cpp LLM → TTS pipeline
+- `obstacle_detector.py` — Fusion of YOLO + ultrasonic for hazard classification
+
+---
+
+### ✅ Phase 1: ROS 2 Core Architecture & Custom Messages
+Migrated the prototype into a full **ROS 2 Jazzy** workspace with production-grade custom message definitions.
+
+- **Packages**: `blindsight_core`, `blindsight_msgs`
+- **Custom Messages**:
+  - `HazardDetection.msg` — Single hazard with class, distance, confidence
+  - `HazardArray.msg` — Array of hazards for a single frame
+  - `EnvSnapshot.msg` — Full environmental state (hazards + scene description)
+  - `GuidanceCommand.msg` — Audio instruction with priority and severity
+
+---
+
+### ✅ Phase 2: Camera Pipeline
+Integrated the **Raspberry Pi Camera V2** (IMX219) into the ROS 2 graph.
+
+- **Node**: `camera_node.py`
+- **Topics Published**:
+  - `/sensor/camera/image_raw` — Raw BGR frames at 15 FPS (`BEST_EFFORT` QoS)
+  - `/sensor/camera/camera_info` — Intrinsic parameters and projection matrix
+- **Key Detail**: Uses `BEST_EFFORT` QoS to prevent frame buffering and latency spikes
+
+---
+
+### ✅ Phase 3: Perception, Fusion & Dialog
+The core AI perception and voice interaction engine.
+
+- **`yolo_node.py`** — Dual-model YOLOv8 (NCNN): standard objects + custom hazards (potholes, stairs) at 15 FPS
+- **`distance_node.py`** — HC-SR04 ultrasonic ranging, published to `/sensor/ultrasonic/distance`
+- **`fusion_node.py`** — Fuses YOLO bounding boxes + ultrasonic depth into 3D hazard positions (`/perception/hazards`)
+- **`dialog_node.py`** — Full duplex voice engine:
+  - **Input**: Vosk (offline Speech-to-Text)
+  - **Reasoning**: Llama.cpp (local LLM, no internet required)
+  - **Output**: pyttsx3 (Text-to-Speech)
+
+---
+
+### ✅ Phase 4: LiDAR Integration
+Integrated the **RPLidar A1** 360° laser scanner.
+
+- **Node**: `lidar_node.py` (wraps `sllidar_node`)
+- **Topics Published**: `/scan` — 360° laser scan at 10 Hz (`BEST_EFFORT` QoS)
+- **TF Tree established**:
+  - `map` → `odom` → `base_link` → `laser_frame`
+  - `base_link` → `camera_frame`
+
+---
+
+### ✅ Phase 5: SLAM Mapping
+Enabled the system to **build a 2D map from scratch** while exploring an unknown indoor environment.
+
+- **Launch**: `slam.launch.py` using `slam_toolbox` (asynchronous mode)
+- **How it works**: Scan matching + Pose Graph Optimization builds a 2D occupancy grid in real-time
+- **`map_saver_node.py`**: Exports the live SLAM map to permanent files on demand
+  - `blindsight_map.pgm` — Black/white occupancy grid image (1px = 5cm)
+  - `blindsight_map.yaml` — Metadata: resolution, origin, thresholds
+
+---
+
+### ✅ Phase 6: Localization (AMCL)
+Enabled the system to **pinpoint its exact location** within a previously saved SLAM map.
+
+- **Launch**: `localization.launch.py`
+- **Algorithm**: Adaptive Monte Carlo Localization (Particle Filter)
+- **How it works**: Scatters 500+ pose "particles" across the map; particles that match live LiDAR scans to the saved `.pgm` walls survive and multiply
+- **Topics**:
+  - `/amcl_pose` — Best-estimate pose with covariance (`RELIABLE` QoS)
+  - `/particle_cloud` — All surviving particles (visualization)
+
+---
+
+### ✅ Phase 7: Path Planning (Nav2)
+Brought up the full **Nav2 autonomous navigation stack** for obstacle-free path calculation.
+
+- **Launch**: `path_planning.launch.py`
+- **Global Planner**: `SmacPlannerHybrid` (A* with kinodynamic constraints)
+- **Local Controller**: `DWBLocalPlanner` (Dynamic Window Approach)
+- **Costmaps**: Layered global + local costmaps (static, obstacle, inflation layers)
+- **`path_planner_node.py`**: Maps named locations (e.g., `"Kitchen"`, `"Front Door"`) to real-world coordinates and dispatches Nav2 goals
+- **Topic**: `/path_planner/status` — `NAVIGATING` / `ARRIVED` / `IDLE`
+
+---
+
+### ✅ Phase 8: Turn-by-Turn Audio Guidance
+Translated Nav2 velocity commands into **natural language spoken directions**.
+
+- **Node**: `guidance_node.py`
+- **State Machine**: Subscribes to `/cmd_vel_smoothed` and classifies movement into discrete human-readable actions
+- **Instructions Generated**: `"Walk straight"`, `"Turn slightly left"`, `"Turn sharply right"`, `"Stop"`, `"You have arrived"`
+- **Hysteresis**: Time-gated filtering prevents audio chatter from rapid velocity oscillation
+- **Topic**: `/audio/guidance` → `GuidanceCommand.msg`
+
+---
+
+### ✅ Phase 9: Sensor Fusion — Camera Hazards → Nav2 Costmap
+Forced Nav2 to avoid **hazards that LiDAR physically cannot detect** (flat potholes, descending stairs).
+
+- **Node**: `hazard_costmap_node.py`
+- **How it works**:
+  1. Takes YOLO bounding boxes for hazard classes (stairs, potholes)
+  2. Projects the bottom edge of each bounding box into 3D world space using the camera intrinsic matrix
+  3. Publishes the 3D points as a `PointCloud2` to `/hazard_pointcloud`
+- **Nav2 Integration**: The costmap's `pointcloud_layer` ingests `/hazard_pointcloud` and marks those cells as **lethal** (cost 254), forcing the global planner to route around them
+- **`is_dense = True`**: Set explicitly to satisfy Nav2 compatibility requirements
+
+---
+
+### ✅ Phase 10: System Optimization & Resource Throttling
+Built an intelligent CPU budget manager to maintain stability on the Raspberry Pi 5 under simultaneous AI and navigation workloads.
+
+- **Node**: `system_monitor_node.py`
+- **Monitoring**: Reads CPU/RAM directly from `/proc/stat` and `/proc/meminfo` (zero external dependencies)
+- **Thermal**: Reads Pi 5 CPU temperature from `/sys/class/thermal/thermal_zone0/temp`
+
+**Dynamic Throttle Rules:**
+
+| Condition | Action | Benefit |
+|---|---|---|
+| Nav2 status = `NAVIGATING` | LLM queries → `PAUSED` | Frees ~50% CPU core for path replanning |
+| CPU > 85% | YOLO → `SLOW` (skip every other frame) | Halves inference load, prevents costmap lag |
+| CPU recovers < 65% | YOLO → `NORMAL` | Restores full 15 FPS perception |
+| CPU > 80% | TTS warning to user | Proactive thermal management |
+| Temp > 75°C | TTS warning to user | Prevents thermal shutdown |
+| RAM > 85% | TTS warning to user | Prevents OOM crash |
+
+**Safety guarantee**: High-severity guidance events (e.g. `"Stop!"`) always bypass the LLM throttle gate.
+
+- **Topics Published**: `/system/health`, `/system/llm_throttle`, `/system/yolo_throttle`, `/system/heartbeat`
+
+---
+
+## 📁 Project Structure
 
 ```
-step_hardware/
-├── main.py                 # CLI entry point
-├── config.py               # Centralized configuration
-├── camera.py               # Pi Camera abstraction (picamera2 + USB)
-├── detector.py             # Dual YOLO detector (COCO + custom)
-├── distance_sensor.py      # HC-SR04 ultrasonic + monocular fallback
-├── speaker.py              # Non-blocking TTS (pyttsx3 / espeak)
-├── direction.py            # Direction detection + announcement builder
-├── obstacle_detector.py    # Main pipeline (ties everything together)
-├── utils.py                # Shared helpers (IoU, dedup, logging)
+Blindsight/
+├── step_hardware/              ← This repository (hardware layer + validators)
+│   ├── main.py                 # Phase 0 entry point
+│   ├── camera.py               # Camera capture
+│   ├── detector.py             # YOLOv8 inference
+│   ├── distance_sensor.py      # HC-SR04 ultrasonic
+│   ├── speaker.py              # TTS audio engine
+│   ├── dialog_manager.py       # LLM + STT + TTS pipeline
+│   ├── obstacle_detector.py    # Hazard fusion
+│   ├── intent_engine.py        # Spoken intent classification
+│   ├── voice_listener.py       # Vosk speech recognition
+│   ├── phase0_validator.py     # ─┐
+│   ├── phase1_validator.py     #  │
+│   ├── ...                     #  ├─ Phase validation test suites
+│   ├── phase10_validator.py    # ─┘
+│   ├── requirements.txt        # Python dependencies
+│   └── README.md
 │
-├── env_snapshot.py         # Shared thread-safe environment state
-├── voice_listener.py       # GPIO button + Vosk gate + Whisper STT
-├── tier2_llm.py            # Gemma3 1B via llama.cpp HTTP server
-├── intent_engine.py        # 3-tier intent routing logic
-├── dialog_manager.py       # Duplex state machine orchestrator
-│
-├── requirements.txt        # Dependencies
-├── README.md               # This file
-└── models/                 # Downloaded models (not in git)
-    ├── vosk-model-small-en-us-0.15/
-    └── gemma-3-1b-it-Q4_K_M.gguf
+└── ros2_ws/                    ← ROS 2 workspace (Phases 1–10)
+    └── src/
+        ├── blindsight_msgs/    # Custom ROS 2 message definitions
+        └── blindsight_core/    # All ROS 2 nodes and launch files
+            ├── blindsight_core/
+            │   ├── camera_node.py
+            │   ├── yolo_node.py
+            │   ├── distance_node.py
+            │   ├── fusion_node.py
+            │   ├── dialog_node.py
+            │   ├── lidar_node.py
+            │   ├── localization_node.py
+            │   ├── map_saver_node.py
+            │   ├── path_planner_node.py
+            │   ├── guidance_node.py
+            │   ├── hazard_costmap_node.py
+            │   └── system_monitor_node.py
+            ├── launch/
+            │   ├── perception.launch.py
+            │   ├── slam.launch.py
+            │   ├── localization.launch.py
+            │   ├── path_planning.launch.py
+            │   ├── guidance.launch.py
+            │   ├── navigation.launch.py    # ← Master launch file
+            │   └── system_monitor.launch.py
+            └── config/
+                ├── slam_toolbox_params.yaml
+                ├── amcl_params.yaml
+                ├── nav2_params.yaml
+                └── costmap_params.yaml
 ```
 
 ---
 
-## Hardware Requirements
+## ⚡ Quick Start
 
-### Raspberry Pi 5
-
-- Raspberry Pi 5 (4GB or 8GB RAM — 8GB recommended for Tier 2 LLM)
-- Pi Camera Module v2/v3 (CSI) **OR** USB webcam
-- HC-SR04 ultrasonic sensor (optional — for hardware distance)
-- Push button between GPIO 17 and GND (for voice interaction)
-- USB microphone or USB audio adapter with mic
-- Speaker / headphones (for voice output)
-- MicroSD card (32GB+) with Raspberry Pi OS
-
-### HC-SR04 Wiring
-
-```
-HC-SR04         Raspberry Pi 5
-───────         ──────────────
-VCC     ───▶    5V (Pin 2)
-TRIG    ───▶    GPIO 23 (Pin 16)
-ECHO    ──┬──▶  GPIO 24 (Pin 18)  ← via voltage divider!
-          │
-          ├── 1kΩ resistor ── GPIO 24
-          └── 2kΩ resistor ── GND
-
-GND     ───▶    GND (Pin 6)
-```
-
-> ⚠️ **IMPORTANT**: The ECHO pin outputs 5V but RPi GPIO is 3.3V tolerant.
-> Use a voltage divider (1kΩ + 2kΩ) to protect the Pi!
-
----
-
-## Installation
-
-### On Raspberry Pi 5
-
+### Step 1: Map a New Environment (Run Once)
 ```bash
-# 1. Update system
-sudo apt update && sudo apt upgrade -y
-
-# 2. Install system dependencies
-sudo apt install -y python3-pip python3-picamera2 espeak libespeak1
-
-# 3. Install Python packages
-cd step_hardware
-pip install -r requirements.txt
-
-# 4. Install Pi-specific packages
-pip install RPi.GPIO picamera2
-
-# 5. Copy YOLO models to models directory
-#    Ensure these files exist:
-#      models/yolov8n.pt
-#      models/best.pt
+ros2 launch blindsight_core navigation.launch.py mode:=slam
+# Walk around the entire floor with the harness on
+# When done, save the map:
+ros2 run blindsight_core map_saver_node --ros-args -p map_name:=/home/pi/maps/my_floor
 ```
 
-### On Laptop (for development/testing)
-
+### Step 2: Navigate Using the Saved Map
+**Terminal 1 — Perception stack:**
 ```bash
-cd step_hardware
-pip install -r requirements.txt
-# HC-SR04 and picamera2 will be auto-skipped
+ros2 launch blindsight_core perception.launch.py \
+    step_hw_path:=/home/pi/Blindsight/step_hardware
+```
+
+**Terminal 2 — Navigation stack:**
+```bash
+ros2 launch blindsight_core navigation.launch.py \
+    mode:=navigation \
+    map_yaml:=/home/pi/maps/my_floor.yaml \
+    include_lidar:=true
+```
+
+### Step 3: Monitor System Health
+```bash
+ros2 topic echo /system/health         # CPU / RAM / temp live readout
+ros2 topic echo /system/llm_throttle   # ACTIVE or PAUSED
+ros2 topic echo /system/yolo_throttle  # NORMAL or SLOW
+ros2 topic echo /audio/guidance        # Turn-by-turn instructions
 ```
 
 ---
 
-## Usage
+## 📡 Key ROS 2 Topics & Interfaces
 
-### Basic Obstacle Detection
-
-```bash
-# Auto-detect camera, with display
-python main.py --mode detect
-
-# Headless (no monitor)
-python main.py --mode detect --headless
-
-# Specify USB camera index
-python main.py --mode detect --camera 0
-
-# Force Pi CSI camera
-python main.py --mode detect --picamera
-
-# Force USB webcam
-python main.py --mode detect --usb
-
-# Custom confidence threshold
-python main.py --mode detect --confidence 0.4
-
-# Verbose logging
-python main.py --mode detect --verbose
-
-# Disable duplex voice (detection-only, no button/mic needed)
-python main.py --mode detect --no-voice-query
-```
-
-### Controls (when display is available)
-
-| Key | Action |
-|-----|--------|
-| `Q` / `ESC` | Quit |
-| `V` | Toggle voice on/off |
+| Topic | Message Type | QoS | Description |
+|---|---|---|---|
+| `/sensor/camera/image_raw` | `sensor_msgs/Image` | BEST_EFFORT | Live camera frames at 15 FPS |
+| `/sensor/ultrasonic/distance` | `std_msgs/Float32` | RELIABLE | Distance to nearest object (m) |
+| `/scan` | `sensor_msgs/LaserScan` | BEST_EFFORT | 360° LiDAR scan |
+| `/perception/hazards` | `HazardArray` | RELIABLE | Fused YOLO + ultrasonic hazards |
+| `/hazard_pointcloud` | `sensor_msgs/PointCloud2` | RELIABLE | Camera hazards in 3D world space |
+| `/amcl_pose` | `geometry_msgs/PoseWithCovarianceStamped` | RELIABLE | Best-estimate user location |
+| `/path_planner/status` | `std_msgs/String` | RELIABLE | NAVIGATING / ARRIVED / IDLE |
+| `/cmd_vel` | `geometry_msgs/Twist` | RELIABLE | Nav2 velocity commands |
+| `/audio/guidance` | `GuidanceCommand` | RELIABLE | Turn-by-turn audio instructions |
+| `/audio/tts_alerts` | `std_msgs/String` | RELIABLE | System health TTS warnings |
+| `/system/health` | `std_msgs/String` | RELIABLE | CPU/RAM/temp summary string |
+| `/system/llm_throttle` | `std_msgs/String` | RELIABLE | ACTIVE or PAUSED |
+| `/system/yolo_throttle` | `std_msgs/String` | RELIABLE | NORMAL or SLOW |
+| `/system/heartbeat` | `std_msgs/String` | RELIABLE | Node alive pulse every 5s |
 
 ---
 
-## How It Works
+## 🧪 Phase Validators
 
-### Detection Pipeline
+Each phase has a corresponding standalone Python validator that checks the correctness of the implementation without requiring a live ROS 2 environment. Run them on any machine (Windows or Linux):
 
-1. **Camera** captures a BGR frame (640×480)
-2. **Dual YOLO** runs inference:
-   - Even frames → custom model (pothole, stairs, speed_bump)
-   - Odd frames → COCO model (person, car, bicycle, etc.)
-   - Results from both are merged with cached values
-3. **IoU Deduplication** removes overlapping detections (prefer custom)
-4. **Distance estimation**:
-   - On Pi: HC-SR04 ultrasonic sensor reads physical distance (cm)
-   - On laptop: `D_cm = (focal × baseline × 100) / bbox_height`
-5. **Direction detection** splits frame into thirds (left / front / right)
-6. **Priority sorting**: hazards first (pothole > stairs > speed_bump), then by distance
-7. **Voice announcement** with rate-limiting (3s cooldown per object+direction)
+```bash
+python phase1_validator.py   # ROS 2 messages + workspace structure
+python phase2_validator.py   # Camera node
+python phase3_validator.py   # YOLO + dialog + fusion
+python phase4_validator.py   # LiDAR integration
+python phase5_validator.py   # SLAM mapping
+python phase6_validator.py   # AMCL localization
+python phase7_validator.py   # Nav2 path planning
+python phase8_validator.py   # Turn-by-turn guidance
+python phase9_validator.py   # Hazard costmap injection
+python phase10_validator.py  # System monitor + throttle
+```
 
-### Distance Modes
-
-| Mode | Platform | Method | Accuracy |
-|------|----------|--------|----------|
-| Ultrasonic | RPi 5 | HC-SR04 sensor | ±1 cm (2–400 cm) |
-| Monocular | Any | bbox height heuristic | Approximate |
-
-### Voice Urgency Levels
-
-| Distance | Announcement |
-|----------|-------------|
-| < 50 cm | "Warning! pothole in front, 0.4 meters" |
-| < 150 cm | "pothole in front, 1.2 meters" |
-| ≥ 150 cm | "pothole detected in front" |
+All validators report `[PASS]` / `[FAIL]` for each individual check and exit with code `0` only when **all checks pass**.
 
 ---
 
-## Configuration
+## 📄 License
 
-All tunable parameters are in `config.py`:
-
-| Parameter | Default | Description |
-|-----------|---------|-------------|
-| `TRIG_PIN` | 23 | HC-SR04 trigger GPIO pin |
-| `ECHO_PIN` | 24 | HC-SR04 echo GPIO pin |
-| `CONFIDENCE_THRESHOLD` | 0.5 | YOLO detection confidence |
-| `COOLDOWN_SECONDS` | 3.0 | Min gap between repeated voice alerts |
-| `DIST_WARNING_CM` | 50 | Distance for "Warning!" prefix |
-| `DIST_ANNOUNCE_CM` | 150 | Distance for metric announcement |
-| `FRAME_W × FRAME_H` | 640 × 480 | Camera resolution |
-| `TTS_RATE` | 160 | Speech rate (words per minute) |
-
----
-
-## Troubleshooting
-
-### "ultralytics not installed"
-```bash
-pip install ultralytics
-```
-
-### "picamera2 not found" (on Pi)
-```bash
-sudo apt install python3-picamera2
-```
-
-### "Cannot open camera"
-- Check camera is connected: `libcamera-hello` (Pi CSI) or `ls /dev/video*` (USB)
-- Try different camera index: `--camera 1`
-
-### "No audio output"
-- Check speaker/headphones are connected
-- Test: `espeak "hello"` or `python -c "import pyttsx3; e=pyttsx3.init(); e.say('hello'); e.runAndWait()"`
-
-### GPIO permission errors
-```bash
-sudo usermod -a -G gpio $USER
-# Then log out and back in
-```
-
----
-
-## Dependencies on Previous Steps
-
-| Module | Uses From |
-|--------|-----------|
-| `detector.py` | `models/yolov8n.pt` (COCO model), `models/best.pt` (custom) |
-| `distance_sensor.py` | HC-SR04 wiring from step_2 |
-| All modules | Patterns proven in steps 1–6 |
-
----
-
-## Duplex Voice Interaction
-
-### How It Works
-
-```
-User presses GPIO button → LISTENING → release → PROCESSING
-   ↓
-[Tier 1] Regex match ("what's ahead?", "stop", "where am I?")
-   ↓ no match
-[Tier 2] Gemma3 1B local LLM (llama.cpp, ~2s, fully offline)
-   ↓ ESCALATE
-[Tier 3] Claude API (~3-5s, requires internet)
-```
-
-Auto-announcements are **suppressed** during LISTENING, PROCESSING, and RESPONDING.
-
-### Download Models
-
-```bash
-# Vosk speech gate (~50MB)
-mkdir -p models && cd models
-wget https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip
-unzip vosk-model-small-en-us-0.15.zip && cd ..
-
-# Whisper (auto-downloaded on first run, ~150MB for small.en)
-
-# Gemma3 1B for Tier 2 (~820MB)
-mkdir -p models && cd models
-wget -O gemma-3-1b-it-Q4_K_M.gguf https://huggingface.co/unsloth/gemma-3-1b-it-GGUF/resolve/main/gemma-3-1b-it-Q4_K_M.gguf
-cd ..
-```
-
-### Build & Run llama.cpp Server (Tier 2)
-
-```bash
-# Build (one time)
-git clone https://github.com/ggerganov/llama.cpp
-cd llama.cpp
-cmake -B build -DGGML_BLAS=ON -DGGML_BLAS_VENDOR=OpenBLAS
-cmake --build build --config Release -j4 && cd ..
-
-# Run server
-./llama.cpp/build/bin/llama-server \
-  -m models/gemma-3-1b-it-Q4_K_M.gguf \
-  --host 127.0.0.1 --port 8080 \
-  --ctx-size 512 --threads 3
-```
-
-### Set Claude API Key (Tier 3, optional)
-
-```bash
-export ANTHROPIC_API_KEY="sk-ant-..."
-```
-
-### Laptop Testing (no button/mic needed)
-
-```python
-from dialog_manager import DialogManager
-from speaker import Speaker
-s = Speaker()
-dm = DialogManager(button_pin=17, speaker_fn=s.say)
-dm.start()
-dm.simulate_voice_query("what is in front of me")
-dm.simulate_voice_query("where am I")
-dm.simulate_voice_query("stop")
-```
-
-### Voice Commands
-
-| Command | Tier | Response |
-|---------|------|----------|
-| "What's in front?" | 1 | Lists closest detected objects |
-| "Where am I?" | 1 | Current waypoint + next waypoint |
-| "Go to Lab 3" | 1 | Switches navigation target |
-| "Repeat" | 1 | Replays last response |
-| "Stop" | 1 | Mutes auto-announcements for 10s |
-| "Is it safe to walk?" | 2 | Gemma3 answers from env data |
-| "Explain surroundings" | 3 | Claude API detailed response |
+This project is licensed under the MIT License.
